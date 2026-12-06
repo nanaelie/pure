@@ -1,8 +1,20 @@
 # PURE.
 
-Boutique en ligne PURE., développée avec React, TypeScript, Vite et Supabase.
+Boutique en ligne PURE., développée avec React, Tailwind CSS, TypeScript, Vite, Supabase,
+Lucide React, Zod et Drizzle.
 
-## Démarrage local
+## Utilisation
+
+### Fork
+
+Sur GitHub, utilisez **Fork** pour créer une copie du dépôt dans votre compte, puis clonez votre fork:
+
+```sh
+git clone https://github.com/nanaelie/pure.git
+cd pure
+```
+
+### Installation
 
 Prérequis : Node.js et npm.
 
@@ -10,35 +22,53 @@ Prérequis : Node.js et npm.
 npm install
 ```
 
-L’application fonctionne sans base de données : le catalogue est fourni localement et les reçus
-sont conservés dans le navigateur. Les informations client ne sont pas sauvegardées dans ce mode.
+### Configuration
 
-Pour connecter un projet Supabase à la place du mode local, créer un fichier `.env.local` à la
-racine avec les deux variables :
+#### Variables d'environnement
+
+L'application fonctionne sans Supabase : elle utilise un catalogue local et conserve les reçus dans
+le navigateur. Dans ce mode, les informations du client ne sont pas sauvegardées.
+
+Pour connecter un projet Supabase, créez un fichier `.env.local` à la racine du projet :
 
 ```dotenv
 VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=<publishable-key>
 ```
 
-Puis démarrer l'application :
+Ces deux variables doivent être définies ensemble. La clé publishable est utilisée dans le
+navigateur ; ne mettez jamais de clé secrète ou de données personnelles dans les variables `VITE_*`.
+
+Pour activer le catalogue et les commandes Supabase, appliquez au projet la migration
+[`drizzle/migrations/0000_independent_pure_store.sql`](./drizzle/migrations/0000_independent_pure_store.sql).
+L'application utilise le produit `pure-bottle` de la table `products` et les fonctions RPC
+`submit_order` et `get_receipt`.
+
+#### Apporter ses propres modifications
+
+- Modifiez les variantes, les règles de panier et les validations dans
+  [`src/features/store-data.ts`](./src/features/store-data.ts).
+- Modifiez les appels de données et le comportement de la boutique dans
+  [`src/features/store.api.ts`](./src/features/store.api.ts) et
+  [`src/features/store-context.tsx`](./src/features/store-context.tsx).
+- Les pages de l'application se trouvent dans [`src/routes/`](./src/routes/), et les styles globaux
+  dans [`src/styles.css`](./src/styles.css).
+- Les images et autres ressources statiques se trouvent dans [`src/assets/`](./src/assets/) et
+  [`public/`](./public/).
+
+### Démarrage local
 
 ```sh
 npm run dev
 ```
 
-Lorsque Supabase est configuré, le site utilise le produit `pure-bottle` de la table `products` et
-les fonctions RPC `submit_order` et `get_receipt`. Le script de schéma se trouve dans
-`drizzle/migrations/0000_independent_pure_store.sql`.
+Vite affiche l'adresse locale à ouvrir dans le navigateur.
 
-La clé publishable Supabase est destinée à être utilisée côté navigateur, mais elle ne remplace pas
-les règles d'accès du backend. Ne publiez jamais de clé secrète ou de données personnelles.
-
-## Scripts
+### Test
 
 ```sh
-npm run dev       # serveur de développement
-npm run build     # build de production
-npm test          # tests
-npm run lint      # ESLint
+npm test
+npm run lint
+npm run typecheck
+npm run build
 ```
