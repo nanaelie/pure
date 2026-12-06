@@ -1,0 +1,44 @@
+CREATE TABLE public.products (id text PRIMARY KEY, name text NOT NULL, description text NOT NULL, price integer NOT NULL CHECK(price>0), active boolean NOT NULL DEFAULT true, provisional_price boolean NOT NULL DEFAULT true);
+GRANT SELECT ON public.products TO anon, authenticated;
+GRANT ALL ON public.products TO service_role;
+ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Public active catalog" ON public.products FOR SELECT TO anon, authenticated USING(active);
+INSERT INTO public.products(id,name,description,price) VALUES('pure-bottle','Bouteille isotherme PURE.','Votre essentiel, naturellement. Une bouteille durable qui vous accompagne du premier café aux dernières aventures.',15000);
+CREATE TABLE public.product_variants(id text PRIMARY KEY, product_id text NOT NULL REFERENCES public.products(id), name text NOT NULL, image_url text, sort_order integer NOT NULL);
+GRANT SELECT ON public.product_variants TO anon, authenticated;
+GRANT ALL ON public.product_variants TO service_role;
+ALTER TABLE public.product_variants ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Public variants" ON public.product_variants FOR SELECT TO anon, authenticated USING(EXISTS(SELECT 1 FROM public.products WHERE products.id=product_id AND active));
+CREATE INDEX product_variants_product_idx ON public.product_variants(product_id);
+INSERT INTO public.product_variants(id,product_id,name,sort_order) VALUES ('olive','pure-bottle','Vert olive',1),('noir','pure-bottle','Noir',2),('beige','pure-bottle','Beige',3),('blanc','pure-bottle','Blanc cassé',4);
+CREATE TABLE public.orders(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), receipt_token uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(), request_id uuid NOT NULL UNIQUE, customer_name text NOT NULL, email text NOT NULL, phone text NOT NULL, address text NOT NULL, city text NOT NULL, items jsonb NOT NULL, subtotal integer NOT NULL CHECK(subtotal>0), shipping_status text NOT NULL, payment_status text NOT NULL DEFAULT 'unpaid' CHECK(payment_status='unpaid'), created_at timestamptz NOT NULL DEFAULT now());
+GRANT ALL ON public.orders TO service_role;
+ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
+CREATE INDEX orders_email_created_idx ON public.orders(email,created_at DESC);
+CREATE FUNCTION public.submit_order(p_request_id uuid,p_customer jsonb,p_items jsonb) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE v_line jsonb; v_price integer; v_name text; v_qty integer; v_total integer:=0; v_items jsonb:='[]'::jsonb; v_token uuid; v_email text:=lower(trim(p_customer->>'email'));
+BEGIN
+IF jsonb_typeof(p_customer)<>'object' OR coalesce(length(trim(p_customer->>'name')),0) NOT BETWEEN 2 AND 100 OR coalesce(length(v_email),0)>254 OR coalesce(v_email,'') !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' OR coalesce(length(trim(p_customer->>'phone')),0) NOT BETWEEN 6 AND 30 OR coalesce(length(trim(p_customer->>'address')),0) NOT BETWEEN 5 AND 300 OR coalesce(length(trim(p_customer->>'city')),0) NOT BETWEEN 2 AND 100 THEN RAISE EXCEPTION 'Coordonnées invalides'; END IF;
+PERFORM pg_advisory_xact_lock(hashtext(v_email));
+SELECT receipt_token INTO v_token FROM public.orders WHERE request_id=p_request_id AND email=v_email;
+IF v_token IS NOT NULL THEN RETURN v_token; END IF;
+IF (SELECT count(*) FROM public.orders WHERE email=v_email AND created_at>now()-interval '1 hour')>=5 THEN RAISE EXCEPTION 'Trop de commandes. Réessayez plus tard.'; END IF;
+IF jsonb_typeof(p_items)<>'array' OR jsonb_array_length(p_items) NOT BETWEEN 1 AND 4 THEN RAISE EXCEPTION 'Panier invalide'; END IF;
+IF (SELECT count(DISTINCT x->>'variant') FROM jsonb_array_elements(p_items) x)<>jsonb_array_length(p_items) THEN RAISE EXCEPTION 'Variantes dupliquées'; END IF;
+FOR v_line IN SELECT * FROM jsonb_array_elements(p_items) LOOP
+IF coalesce(v_line->>'quantity','') !~ '^[0-9]{1,2}$' THEN RAISE EXCEPTION 'Quantité invalide'; END IF;
+v_qty:=(v_line->>'quantity')::integer;
+IF v_qty NOT BETWEEN 1 AND 20 THEN RAISE EXCEPTION 'Quantité invalide'; END IF;
+SELECT p.price,v.name INTO v_price,v_name FROM public.product_variants v JOIN public.products p ON p.id=v.product_id WHERE v.id=v_line->>'variant' AND p.active;
+IF v_price IS NULL THEN RAISE EXCEPTION 'Produit indisponible'; END IF;
+v_total:=v_total+v_price*v_qty;
+v_items:=v_items||jsonb_build_array(jsonb_build_object('variant',v_line->>'variant','name',v_name,'quantity',v_qty,'unit_price',v_price));
+END LOOP;
+INSERT INTO public.orders(request_id,customer_name,email,phone,address,city,items,subtotal,shipping_status) VALUES(p_request_id,trim(p_customer->>'name'),v_email,trim(p_customer->>'phone'),trim(p_customer->>'address'),trim(p_customer->>'city'),v_items,v_total,CASE WHEN v_total>=20000 THEN 'free' ELSE 'to_confirm' END) RETURNING receipt_token INTO v_token;
+RETURN v_token;
+END $$;
+REVOKE ALL ON FUNCTION public.submit_order(uuid,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.submit_order(uuid,jsonb,jsonb) TO anon,authenticated;
+CREATE FUNCTION public.get_receipt(p_token uuid) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$ SELECT jsonb_build_object('reference','PURE-'||upper(left(id::text,8)),'items',items,'subtotal',subtotal,'shipping_status',shipping_status,'payment_status',payment_status) FROM public.orders WHERE receipt_token=p_token $$;
+REVOKE ALL ON FUNCTION public.get_receipt(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_receipt(uuid) TO anon,authenticated;
